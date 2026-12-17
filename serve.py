@@ -21,6 +21,14 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parent
 STEAM_HOST = "api.steampowered.com"
+CHAT_HOSTS = {
+    "open.bigmodel.cn",
+    "api.moonshot.cn",
+    "api.moonshot.ai",
+    "api.deepseek.com",
+    "dashscope.aliyuncs.com",
+    "api.openai.com",
+}
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
 
 
@@ -215,6 +223,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/chat":
+            self.forward_chat(parsed)
+            return
         if parsed.path != "/latex":
             self.send_json(404, {"error": "Not found."})
             return
@@ -286,6 +297,65 @@ class Handler(SimpleHTTPRequestHandler):
             content_type = err.headers.get("Content-Type", "application/json") if err.headers else "application/json"
         except (URLError, TimeoutError, OSError):
             self.send_json(502, {"error": "Could not reach Steam from this computer."})
+            return
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def forward_chat(self, parsed):
+        raw = parse_qs(parsed.query).get("url", [""])[0]
+        target = urlparse(raw)
+        host = (target.hostname or "").lower()
+        if (
+            target.scheme != "https"
+            or host not in CHAT_HOSTS
+            or not target.path.endswith("/chat/completions")
+            or target.username
+            or target.password
+            or target.query
+        ):
+            self.send_json(400, {"error": "That model address is not allowed."})
+            return
+        authorization = self.headers.get("Authorization", "")
+        if not authorization.startswith("Bearer ") or len(authorization) > 500:
+            self.send_json(400, {"error": "The model key is missing."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 500000:
+            self.send_json(400, {"error": "The resume request was too large."})
+            return
+        payload = self.rfile.read(length)
+        request = Request(
+            raw,
+            data=payload,
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "Authorization": authorization,
+                "User-Agent": "Quest2Resume",
+            },
+            method="POST",
+        )
+        try:
+            with OPENER.open(request, timeout=60) as response:
+                body = response.read()
+                status = response.status
+                content_type = response.headers.get("Content-Type", "application/json")
+        except HTTPError as err:
+            if 300 <= err.code < 400:
+                self.send_json(502, {"error": "The model provider redirect was not followed."})
+                return
+            body = err.read()
+            status = err.code
+            content_type = err.headers.get("Content-Type", "application/json") if err.headers else "application/json"
+        except (URLError, TimeoutError, OSError):
+            self.send_json(502, {"error": "Could not reach the model provider."})
             return
         self.send_response(status)
         self.send_header("Content-Type", content_type)

@@ -24,6 +24,18 @@ py -3 serve.py
 
 Opening `index.html` directly from the file explorer can break clipboard export, local model calls, and Steam import.
 
+## Deploy a site people can open
+
+GitHub Pages can show the page, but it cannot run `serve.py`. Steam import on a Pages URL is blocked by the browser. The public site is a Cloudflare Worker. It serves the same page and forwards Steam calls. Visitors open the link, paste their own model key and Steam key, and use the app. Those keys stay in their browser. The worker does not store them, and it only accepts `https://api.steampowered.com`.
+
+From this folder, after `npx wrangler login`:
+
+```powershell
+npx wrangler deploy
+```
+
+The command prints a URL like `https://quest2resume.<account>.workers.dev`. That is the link to share. Pushing to GitHub does not update this Cloudflare site. Run `npx wrangler deploy` again after a change. GLM, Kimi, DeepSeek, Qwen, and OpenAI are called through the site, because those providers block a web page from calling them directly. The key is sent for that request and is not stored. PDF export on that site downloads `resume.tex`, because the worker cannot run a TeX engine. Local `serve.py` can still build the PDF.
+
 ## Deploy on GitHub Pages
 
 1. Push this repository to GitHub.
@@ -32,7 +44,7 @@ Opening `index.html` directly from the file explorer can break clipboard export,
 4. Select the `main` branch and the `/ (root)` folder. Save.
 5. After the first deploy, the site is at `https://<username>.github.io/Game_Resume/`.
 
-No build step is required. The site is `index.html`, `style.css`, and `app.js`.
+No build step is required. The site is `index.html`, `style.css`, and `app.js`. Steam import on that address still needs the Cloudflare site above, or `serve.py` on a computer.
 
 GitHub Pages is served over HTTPS. A page on HTTPS cannot call `http://localhost:11434`. Use a hosted provider on the hosted site. Use Ollama from the local server above.
 

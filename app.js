@@ -71,7 +71,7 @@ const I18N = {
     "manual.copy": "Add each game as a role: organization, title, dates, hours, and the work you actually did. Use notes for anything a recruiter must not misunderstand, such as a volunteer community role.",
     addGame: "Add Another Game",
     loadSample: "Load sample entries",
-    "steam.callout1": "Steam’s Web API does not accept calls from a website. Start this folder with py -3 serve.py and open http://localhost:8080. That program runs on this computer, asks Steam for your games, and sends nothing to a third party. Leave the CORS proxy field blank.",
+    "steam.callout1": "Steam’s Web API does not accept calls from a website. This page asks its own forwarder to call Steam for you. On the hosted site that forwarder is included. On your computer, start this folder with py -3 serve.py and open http://localhost:8080. Leave the CORS proxy field blank. Your Steam key is not saved on the server.",
     "steam.callout2": "The profile must expose game details. In Steam: Edit Profile, then Privacy Settings, then set <strong>Game details</strong> to Public. Achievement history also has to be public, and some games publish no stats.",
     "steam.id": "SteamID64, vanity name, or profile URL",
     "steam.idPlaceholder": "76561198000000000 or https://steamcommunity.com/id/name",
@@ -242,7 +242,7 @@ const I18N = {
     "error.noGames": "The profile is public but has no games to import.",
     "error.noneQualified": "Found {count} games. None have at least {hours} hours. Lower the minimum and fetch again.",
     "error.steamProxy": "The Steam request did not complete. The proxy may be down, blocking the call, or rewriting the response. Try another proxy you trust, or enter the games manually.",
-    "error.steamCors": "The browser blocked the Steam request. Steam does not answer websites directly. Stop the current server, run py -3 serve.py in this folder, and open http://localhost:8080. Leave the CORS proxy field blank.",
+    "error.steamCors": "The browser blocked the Steam request. Open the hosted Quest2Resume site, or on this computer run py -3 serve.py and open http://localhost:8080. Leave the CORS proxy field blank.",
     "error.steamAuth": "Steam refused the key (HTTP {status}). Check the Steam Web API key in Settings.",
     "error.steamFailed": "Steam import failed.",
     "error.achievements": "Achievement history could not be read ({reason}).",
@@ -314,7 +314,7 @@ const I18N = {
     "manual.copy": "把每款游戏写成一段任职：组织、职位、日期、时长，以及你实际做过的事。备注用来写招聘方不能误解的信息，例如这是志愿者社区职务。",
     addGame: "再添加一款游戏",
     loadSample: "载入示例",
-    "steam.callout1": "Steam 的 Web API 不接受来自网站的直接调用。请在本文件夹运行 py -3 serve.py，并打开 http://localhost:8080。这个程序只在这台电脑上运行，替你向 Steam 请求游戏数据，不会把密钥发给第三方。CORS 代理一栏留空。",
+    "steam.callout1": "Steam 的 Web API 不接受网站直接调用。本页会请自己的转发服务代为请求 Steam。托管站点已经带上这个转发。在你自己的电脑上，请在本文件夹运行 py -3 serve.py，并打开 http://localhost:8080。CORS 代理一栏留空。Steam 密钥不会保存在服务器上。",
     "steam.callout2": "个人资料必须公开游戏详情。在 Steam 中打开“编辑个人资料”，进入“隐私设置”，将<strong>游戏详情</strong>设为“公开”。成就记录也需要公开，部分游戏不提供统计数据。",
     "steam.id": "SteamID64、个性网址或个人资料链接",
     "steam.idPlaceholder": "76561198000000000 或 https://steamcommunity.com/id/name",
@@ -485,7 +485,7 @@ const I18N = {
     "error.noGames": "个人资料是公开的，但没有可导入的游戏。",
     "error.noneQualified": "找到 {count} 款游戏。没有一款达到 {hours} 小时。请降低最少时长后再获取。",
     "error.steamProxy": "Steam 请求没有完成。代理可能不可用、拦截了请求，或改写了响应。请换一个你信任的代理，或改为手动填写。",
-    "error.steamCors": "浏览器拦截了 Steam 请求。Steam 不直接回应网站。请停掉当前服务器，在本文件夹运行 py -3 serve.py，然后打开 http://localhost:8080。CORS 代理一栏留空。",
+    "error.steamCors": "浏览器拦截了 Steam 请求。请打开托管的 Quest2Resume 站点，或在这台电脑上运行 py -3 serve.py 并打开 http://localhost:8080。CORS 代理一栏留空。",
     "error.steamAuth": "Steam 拒绝了密钥（HTTP {status}）。请检查设置中的 Steam Web API 密钥。",
     "error.steamFailed": "Steam 导入失败。",
     "error.achievements": "无法读取成就记录（{reason}）。",
@@ -2025,9 +2025,7 @@ function applyProxy(directUrl, proxy) {
 }
 
 function pageUsesLocalSteamHelper() {
-  if (location.protocol !== "http:" && location.protocol !== "https:") return false;
-  const host = location.hostname;
-  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  return location.protocol === "http:" || location.protocol === "https:";
 }
 
 function localSteamHelperUrl(directUrl) {
@@ -2567,7 +2565,8 @@ async function callChat(system, user) {
   };
   if (provider === "qwen") body.enable_thinking = false;
   if (provider === "glm" && /^glm-(4\.[5-9]|5)/.test(model)) body.thinking = { type: "disabled" };
-  const data = await fetchJson(`${base}/chat/completions`, {
+  const target = `${base}/chat/completions`;
+  const init = {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -2575,7 +2574,16 @@ async function callChat(system, user) {
     },
     body: JSON.stringify(body),
     signal: timeoutSignal(60000)
-  });
+  };
+  let data;
+  if (location.protocol === "http:" || location.protocol === "https:") {
+    try {
+      data = await fetchJson(`${location.origin}/chat?url=${encodeURIComponent(target)}`, init);
+    } catch (err) {
+      if (err?.status !== 404) throw err;
+    }
+  }
+  if (!data) data = await fetchJson(target, init);
   const content = data.choices?.[0]?.message?.content;
   if (typeof content === "string" && content.trim()) return content;
   if (Array.isArray(content)) {
